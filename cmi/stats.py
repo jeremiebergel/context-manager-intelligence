@@ -28,19 +28,23 @@ class StatsLedger:
             lexical: int = 0, provider: str = "", cost_raw: float = 0.0, cost_cmi: float = 0.0) -> None:
         if self.path is None or requests <= 0:
             return
-        line = json.dumps({"t": int(time.time()), "s": session_id or "", "m": model or "", "p": provider or "", "raw": int(raw),
-                           "out": int(compiled), "n": int(requests), "rc": int(recalls), "lx": int(lexical), "cr": round(cost_raw), "cc": round(cost_cmi),
-                           "v": running_version()},
-                          separators=(",", ":")) + "\n"
+        self.append({"t": int(time.time()), "s": session_id or "", "m": model or "", "p": provider or "",
+                     "raw": int(raw), "out": int(compiled), "n": int(requests), "rc": int(recalls),
+                     "lx": int(lexical), "cr": round(cost_raw), "cc": round(cost_cmi), "v": running_version()})
+
+    def append(self, row: Dict[str, Any]) -> bool:
+        if self.path is None:
+            return False
+        line = (json.dumps(row, separators=(",", ":")) + "\n").encode()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _fs.O_NOFOLLOW | _fs.O_BINARY, 0o600)
             try:
-                os.write(fd, line.encode())
+                return os.write(fd, line) == len(line)
             finally:
                 os.close(fd)
         except OSError:
-            pass
+            return False
 
     def rows(self):
         if self.path is None:

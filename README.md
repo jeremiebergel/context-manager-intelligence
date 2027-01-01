@@ -133,6 +133,7 @@ waits 30 requests before rewriting a warm cache.
 uv tool install "git+https://github.com/jeremiebergel/context-manager-intelligence"   # or pipx / a venv
 cmi-proxy install-service    # starts CMI in the background and wires VS Code (Claude Code + Codex)
 cmi-proxy status             # is it running, and are VS Code / Codex pointed at it?
+cmi-proxy stats              # requests and estimated token savings today, over 7 days and all time
 ```
 
 Open VS Code and work as usual: Claude Code and Codex now go through CMI. Every change is backed up in
