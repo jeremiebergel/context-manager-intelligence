@@ -514,13 +514,21 @@ def status(port: int = 8787, home: Optional[Path] = None, plat: Optional[str] = 
 
 def run(cmd: str, argv: List[str]) -> int:
     port = 8787
-    if "--port" in argv:
+    if cmd != "status" and "--port" in argv:
         port = int(argv[argv.index("--port") + 1])
     if cmd == "install-service":
         out = install(port=port, editors="--no-editors" not in argv)
     elif cmd == "uninstall-service":
         out = uninstall(port=port)
     else:
-        out = status(port=port)
+        import argparse
+        from .compat import default_home
+        from .proxy_stats import summary
+
+        parser = argparse.ArgumentParser(prog="cmi-proxy status")
+        parser.add_argument("--port", type=int, default=8787)
+        parser.add_argument("--home", type=Path, default=default_home(), help="proxy savings directory")
+        args = parser.parse_args(argv)
+        out = status(port=args.port) + summary(args.home, brief=True)
     print("\n".join(out))
     return 1 if any(x.startswith("ERROR:") for x in out) else 0

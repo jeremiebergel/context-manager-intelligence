@@ -34,6 +34,7 @@ import ssl
 import sys
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,6 +43,7 @@ from urllib.parse import urlsplit
 
 from .compat import default_home
 from .engine import CMIEngine, PROXY_TIER_LINDY, PROXY_WARMUP_REQUESTS
+from .proxy_stats import SessionStats, summary
 from .store import RecallStore
 from .toolscope import HEADER as TOOLS_HEADER, parse_allow, scope_tools
 from .versioning import running_version
@@ -161,11 +163,19 @@ class Sessions:
                 eng.warmup_requests = max(eng.warmup_requests, PROXY_WARMUP_REQUESTS)
                 eng.on_session_start(key, hermes_home=self.home)
                 eng.update_model(model=model or "unknown", context_length=DEFAULT_CONTEXT)
+                eng.stats = SessionStats(Path(self.home), eng.cost.price)
+                # An evicted engine can still be compiling on another request thread.
+                # Finalize once its last caller is done, including at normal exit.
+                weakref.finalize(eng, eng.stats.finish)
                 entry = (eng, threading.Lock(), [0])  # [0] = message count at the last user turn learned
             self._lru[key] = entry
             while len(self._lru) > self.capacity:
                 self._lru.popitem(last=False)
             return entry
+
+    def close(self) -> None:
+        with self._lock:
+            self._lru.clear()
 
 
 def _request_cache_ttl(body: Dict[str, Any], default: float) -> float:
@@ -216,6 +226,8 @@ def compile_request(sessions: Sessions, route: str, body: Dict[str, Any]) -> Tup
                 eng.on_turn_complete(msgs[:last_user])
                 learned[0] = last_user
             out = eng.select_context(msgs)
+            # There may never be a next user turn to flush this request.
+            eng._flush_stats()
             new_body = back(out) if out else None
         except Exception:
             log.warning("CMI compile failed; forwarding unchanged", exc_info=True)
@@ -454,6 +466,11 @@ def make_handler(sessions: Sessions, anthropic: Upstream, openai: Upstream, verb
 
 def main(argv: Optional[List[str]] = None) -> None:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "stats":
+        parser = argparse.ArgumentParser(prog="cmi-proxy stats", description="Show local proxy savings.")
+        parser.add_argument("--home", type=Path, default=default_home())
+        print("\n".join(summary(parser.parse_args(args[1:]).home)))
+        return
     if args and args[0] in ("install-service", "uninstall-service", "status"):
         from . import service
         sys.exit(service.run(args[0], args[1:]))
@@ -466,7 +483,7 @@ def main(argv: Optional[List[str]] = None) -> None:
                     help="extra Host header name to accept (non-loopback deployments)")
     ap.add_argument("--anthropic-upstream", default=os.environ.get("CMI_ANTHROPIC_UPSTREAM", "https://api.anthropic.com"))
     ap.add_argument("--openai-upstream", default=os.environ.get("CMI_OPENAI_UPSTREAM", "https://api.openai.com"))
-    ap.add_argument("--home", default=str(default_home()), help="where the recall store lives")
+    ap.add_argument("--home", default=str(default_home()), help="where the recall store and savings ledger live")
     ap.add_argument("-v", "--verbose", action="store_true", help="log one line per compiled request (no content)")
     a = ap.parse_args(args)
     logging.basicConfig(level=logging.INFO if a.verbose else logging.WARNING, format="%(asctime)s %(message)s")
@@ -486,6 +503,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        srv.server_close()
+        sessions.close()
 
 
 if __name__ == "__main__":

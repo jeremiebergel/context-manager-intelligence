@@ -160,6 +160,18 @@ run their own agent binary, so they go through the proxy like the CLIs:
 A third-party harness has no `cmi_recall` tool, so each stub also names the original's file path
 (readable with any file-read tool), and `GET /cmi/<key>` serves it.
 
+**Local savings:** `cmi-proxy stats` reports requests, estimated tokens before and after CMI,
+and the percentage saved. `cmi-proxy status` includes today's line. Pass the same `--home`
+you used to start the proxy. Both commands read local totals and work while the proxy is down.
+Sessions count at their last request, using local midnight for today and a rolling seven days.
+Modelled input costs use the engine's cache estimates where pricing is available. A partial cost
+covers only priced sessions. Without pricing data the report still shows tokens.
+
+The proxy keeps a numeric snapshot per active session in `cmi_proxy_active/`. When a session
+leaves the in-memory cache or the proxy exits normally, one row is appended to
+`cmi_proxy_stats.jsonl`. Snapshots left by an interrupted process still count. The random IDs
+link snapshots to finished rows without recording prompts, model names or paths.
+
 **Background service:** `cmi-proxy install-service` starts the proxy at login (loopback only,
 `--openai-upstream` set for ChatGPT logins) and writes the two editor settings above, backed up in
 `~/.cmi/backups`; `cmi-proxy uninstall-service` removes both, `cmi-proxy status` checks them. No admin
