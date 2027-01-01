@@ -89,7 +89,8 @@ def post(url, body, headers):
 def main():
     up = serve(FakeUpstream)
     upurl = f"http://127.0.0.1:{up.server_address[1]}"
-    home = tempfile.mkdtemp(prefix="cmi_proxy_")
+    # Exercise a path that needs JSON escaping and contains a closing parenthesis.
+    home = tempfile.mkdtemp(prefix="cmi_proxy_é_(test)_")
     sessions = proxy.Sessions(home)
     px = serve(proxy.make_handler(sessions, proxy.Upstream(upurl), proxy.Upstream(upurl), False))
     base = f"http://127.0.0.1:{px.server_address[1]}"
@@ -109,7 +110,6 @@ def main():
         sent = json.loads(ubody)[field]
         flat = json.dumps(sent)
         keys = re.findall(r"cmi:([0-9a-f]{12,64})", flat)
-        paths = re.findall(r"full text: ([^)]+)\)", flat)
         if fmt == "responses":
             ids_call = {m["call_id"] for m in sent if m.get("type") == "function_call"}
             ids_res = {m["call_id"] for m in sent if m.get("type") == "function_call_output"}
@@ -117,7 +117,14 @@ def main():
             ids_call = set(re.findall(r'"(?:id)": "((?:toolu|call)_[A-Za-z0-9]+)"', flat))
             ids_res = set(re.findall(r'"(?:tool_use_id|tool_call_id)": "((?:toolu|call)_[A-Za-z0-9]+)"', flat))
         recall_http = urllib.request.urlopen(f"{base}/cmi/{keys[0]}").read().decode() if keys else None
-        recall_file = Path(paths[0]).read_text() if paths else None
+        recall_file = None
+        if keys:
+            # Compare the expected stub in the same JSON representation as flat.
+            # Opening the escaped text as a path breaks Unicode and Windows separators.
+            path_on_disk = Path(home) / "cmi_store" / f"{keys[0]}.txt"
+            marker = json.dumps(f"cmi:{keys[0]} (full text: {path_on_disk})")[1:-1]
+            if marker in flat:
+                recall_file = path_on_disk.read_text(encoding="utf-8")
         checks = {
             "stream_intact": status == 200 and resp == SSE,
             "path_kept": upath == path,
